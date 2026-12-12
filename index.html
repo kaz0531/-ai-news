@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI NEWS</title>
+<meta name="description" content="AI・一般・経済・スポーツのニュースをパーソナライズして配信">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+:root{--app-h:100dvh}
+html,body{margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;font-size:17px;line-height:1.6}
+#app{height:var(--app-h);display:flex;flex-direction:column}
+main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.screen{display:none;min-height:100%}
+.screen.active{display:block}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 32px}
+button{font-family:inherit;cursor:pointer}
+input,select{font-size:16px;font-family:inherit}
+#screen-news{background:radial-gradient(120% 60% at 50% 0%,#1b1035 0%,#07070f 55%);color:#f2f2fa;min-height:100%}
+.news-title{font-size:42px;font-weight:900;letter-spacing:.04em;margin:8px 0 2px;background:linear-gradient(90deg,#c084fc,#22d3ee);-webkit-background-clip:text;background-clip:text;color:transparent}
+.news-sub{color:#b9b9d6;font-size:15px;margin:0 0 16px}
+.news-status{font-size:13px;color:#8b8bb3;margin:10px 0;min-height:20px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:4px 0 10px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;border:1px solid #3b3b63;background:#12122a;color:#cfcff2;border-radius:999px;padding:8px 16px;font-size:15px}
+.chip.on{background:linear-gradient(90deg,#7c3aed,#0891b2);color:#fff;border-color:transparent;font-weight:700}
+.reload{width:100%;border:none;border-radius:12px;padding:14px;font-size:17px;font-weight:800;color:#06202b;background:linear-gradient(90deg,#22d3ee,#67e8f9)}
+.card{background:rgba(20,20,42,.92);border:1px solid #2e2e55;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 0 24px rgba(124,58,237,.15)}
+.card .meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:#9a9ac4}
+.tag{background:#164e63;color:#a5f3fc;border-radius:6px;padding:2px 10px;font-weight:700;font-size:13px}
+.card h2{font-size:20px;line-height:1.45;margin:10px 0 8px}
+.card h2 a{color:#fff;text-decoration:none}
+.card p{color:#c9c9e4;font-size:15px;margin:0 0 10px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.src{font-size:13px;color:#8b8bb3}
+.card .actions{display:flex;gap:10px;margin-top:14px}
+.card .actions button{flex:1;border-radius:12px;padding:12px;font-size:16px;font-weight:700}
+.like{border:1px solid #22d3ee;background:transparent;color:#67e8f9}
+.like.on{background:#22d3ee;color:#06202b}
+.dislike{border:1px solid #44446e;background:transparent;color:#a5a5c9}
+.dislike.on{background:#44446e;color:#fff}
+.read{display:block;text-align:center;margin-top:10px;color:#c084fc;font-weight:700;text-decoration:none;font-size:15px}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:rgba(20,20,40,.95);color:#fff;border:1px solid #44446e;border-radius:999px;padding:10px 20px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s;z-index:50;max-width:92vw;text-align:center}
+.toast.show{opacity:1}</style>
+</head>
+<body>
+<div id="app">
+<main id="main">
+<section id="screen-news" class="screen active">
+    <div class="wrap">
+      <h1 class="news-title">AI NEWS</h1>
+      <p class="news-sub">AI・一般・経済・スポーツのニュースをパーソナライズして配信</p>
+      <button class="reload" id="reload">⟳ 最新ニュースを取得</button>
+      <div class="news-status" id="news-status">読み込み中…</div>
+      <div class="chips" id="chips"></div>
+      <div id="news-list"></div>
+    </div>
+  </section>
+</main>
+</div>
+
+<div class="toast" id="toast"></div>
+<script>
+"use strict";
+function fitViewport(){
+  var h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty('--app-h', h + 'px');
+}
+if(window.visualViewport){ visualViewport.addEventListener('resize', fitViewport); visualViewport.addEventListener('scroll', fitViewport); }
+window.addEventListener('resize', fitViewport); fitViewport();
+var toastTimer;
+function toast(msg){
+  var t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer=setTimeout(function(){t.classList.remove('show')},2200);
+}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function store(key,fallback){try{var v=localStorage.getItem(key);return v?JSON.parse(v):fallback}catch(e){return fallback}}
+function save(key,val){try{localStorage.setItem(key,JSON.stringify(val))}catch(e){}}
+/* AI NEWS */
+var FEEDS=[
+  {source:'ITmedia AI＋', cat:'国内', url:'https://rss.itmedia.co.jp/rss/2.0/aiplus.xml'},
+  {source:'OpenAI', cat:'公式発表', url:'https://openai.com/news/rss.xml'},
+  {source:'Google DeepMind', cat:'公式発表', url:'https://deepmind.google/blog/rss.xml'},
+  {source:'TechCrunch AI', cat:'海外メディア', url:'https://techcrunch.com/category/artificial-intelligence/feed/'},
+  {source:'Hugging Face', cat:'オープンソース', url:'https://huggingface.co/blog/feed.xml'},
+  {source:'Yahoo!ニュース', cat:'一般', url:'https://news.yahoo.co.jp/rss/topics/top-picks.xml'},
+  {source:'Yahoo!ニュース 経済', cat:'経済', url:'https://news.yahoo.co.jp/rss/topics/business.xml'},
+  {source:'東洋経済オンライン', cat:'経済', url:'https://toyokeizai.net/list/feed/rss'},
+  {source:'ITmedia NEWS', cat:'テクノロジー', url:'https://rss.itmedia.co.jp/rss/2.0/news_bursts.xml'},
+  {source:'Yahoo!ニュース スポーツ', cat:'スポーツ', url:'https://news.yahoo.co.jp/rss/topics/sports.xml'}
+];
+var CATS=['すべて','一般','経済','テクノロジー','スポーツ','国内','公式発表','海外メディア','オープンソース'];
+var SAMPLE=[
+  {title:'（サンプル）AIニュースを取得できませんでした',desc:'通信環境を確認して「最新ニュースを取得」を押してください。ここには取得できた本物のニュースが並びます。',link:'https://www.itmedia.co.jp/aiplus/',date:new Date().toISOString(),source:'ITmedia AI＋',cat:'国内'},
+  {title:'（サンプル）OpenAI公式ニュース',desc:'公式発表カテゴリの記事がここに表示されます。',link:'https://openai.com/news/',date:new Date().toISOString(),source:'OpenAI',cat:'公式発表'}
+];
+var prefs=store('ainews-prefs-v1',{});
+var votes=store('ainews-votes-v1',{});
+var articles=[], activeCat='すべて';
+function stripHtml(html){var d=document.createElement('div');d.innerHTML=html||'';return (d.textContent||'').replace(/\s+/g,' ').trim()}
+function fetchTimeout(url,ms){
+  return new Promise(function(resolve,reject){
+    var ctl=('AbortController' in window)?new AbortController():null;
+    var t=setTimeout(function(){if(ctl)ctl.abort();reject(new Error('timeout'))},ms||9000);
+    fetch(url,ctl?{signal:ctl.signal}:{}).then(function(r){clearTimeout(t);resolve(r)},function(e){clearTimeout(t);reject(e)});
+  });
+}
+function parseXmlFeed(text,feed){
+  var doc=new DOMParser().parseFromString(text,'text/xml');
+  var items=doc.querySelectorAll('item, entry'), out=[];
+  items.forEach(function(it){
+    function tx(sel){var e=it.querySelector(sel);return e?e.textContent.trim():''}
+    var link=tx('link');
+    if(!link){var le=it.querySelector('link');link=le?(le.getAttribute('href')||''):''}
+    out.push({title:tx('title'),desc:stripHtml(tx('description')||tx('summary')||tx('content')).slice(0,220),link:link,date:tx('pubDate')||tx('published')||tx('updated'),source:feed.source,cat:feed.cat});
+  });
+  return out.filter(function(a){return a.title&&a.link});
+}
+function fetchFeed(feed){
+  return fetchTimeout(feed.url).then(function(r){if(!r.ok)throw 0;return r.text()})
+    .then(function(t){var a=parseXmlFeed(t,feed);if(!a.length)throw 0;return a})
+    .catch(function(){
+      return fetchTimeout('https://api.rss2json.com/v1/api.json?rss_url='+encodeURIComponent(feed.url))
+        .then(function(r){if(!r.ok)throw 0;return r.json()})
+        .then(function(j){
+          if(!j||j.status!=='ok'||!j.items||!j.items.length)throw 0;
+          return j.items.map(function(it){return{title:it.title,desc:stripHtml(it.description||'').slice(0,220),link:it.link,date:it.pubDate,source:feed.source,cat:feed.cat}});
+        });
+    })
+    .catch(function(){
+      return fetchTimeout('https://api.allorigins.win/raw?url='+encodeURIComponent(feed.url))
+        .then(function(r){if(!r.ok)throw 0;return r.text()})
+        .then(function(t){var a=parseXmlFeed(t,feed);if(!a.length)throw 0;return a});
+    });
+}
+function fmtDate(s){var d=new Date(s);if(isNaN(d))return'';return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+function sortedArticles(){
+  return articles.slice().sort(function(a,b){
+    var sa=(prefs[a.cat]||0),sb=(prefs[b.cat]||0);
+    if(sb!==sa)return sb-sa;
+    return new Date(b.date)-new Date(a.date);
+  });
+}
+function renderChips(){
+  document.getElementById('chips').innerHTML=CATS.map(function(c){
+    return '<button class="chip'+(c===activeCat?' on':'')+'" data-cat="'+esc(c)+'">'+esc(c)+'</button>';
+  }).join('');
+  document.querySelectorAll('#chips .chip').forEach(function(b){b.onclick=function(){activeCat=b.dataset.cat;renderChips();renderNews()}});
+}
+function renderNews(){
+  var list=sortedArticles().filter(function(a){return activeCat==='すべて'||a.cat===activeCat});
+  document.getElementById('news-list').innerHTML=list.length?list.map(function(a){
+    var v=votes[a.link]||0;
+    return '<article class="card"><div class="meta"><span class="tag">'+esc(a.cat)+'</span><span>'+esc(fmtDate(a.date))+'</span></div>'
+      +'<h2><a href="'+esc(a.link)+'" target="_blank" rel="noopener">'+esc(a.title)+'</a></h2>'
+      +(a.desc?'<p>'+esc(a.desc)+'</p>':'')
+      +'<div class="src">ソース: '+esc(a.source)+'</div>'
+      +'<div class="actions"><button class="like'+(v===1?' on':'')+'" data-v="1" data-link="'+esc(a.link)+'" data-cat="'+esc(a.cat)+'">👍 興味ある</button>'
+      +'<button class="dislike'+(v===-1?' on':'')+'" data-v="-1" data-link="'+esc(a.link)+'" data-cat="'+esc(a.cat)+'">興味ない</button></div>'
+      +'<a class="read" href="'+esc(a.link)+'" target="_blank" rel="noopener">元記事を読む →</a></article>';
+  }).join(''):'<p style="color:#9a9ac4;text-align:center;padding:30px 0">このカテゴリの記事はまだありません</p>';
+  document.querySelectorAll('#news-list .actions button').forEach(function(b){
+    b.onclick=function(){
+      var link=b.dataset.link,cat=b.dataset.cat,v=Number(b.dataset.v),prev=votes[link]||0;
+      if(prev===v){delete votes[link];prefs[cat]=(prefs[cat]||0)-v}
+      else{votes[link]=v;prefs[cat]=(prefs[cat]||0)-prev+v}
+      save('ainews-prefs-v1',prefs);save('ainews-votes-v1',votes);
+      renderNews();
+      toast(v===1?'「'+cat+'」を多めに表示します':'「'+cat+'」を少なめに表示します');
+    };
+  });
+}
+function loadNews(){
+  var st=document.getElementById('news-status');
+  st.textContent='最新ニュースを取得中…';
+  Promise.allSettled(FEEDS.map(fetchFeed)).then(function(results){
+    var got=[],okFeeds=[];
+    results.forEach(function(r,i){if(r.status==='fulfilled'&&r.value.length){got=got.concat(r.value.slice(0,12));okFeeds.push(FEEDS[i].source)}});
+    if(got.length){
+      var seen={},uniq=[];
+      got.forEach(function(a){if(!seen[a.link]){seen[a.link]=1;uniq.push(a)}});
+      articles=uniq;
+      st.textContent='取得できたソース: '+okFeeds.join(' / ')+'（'+articles.length+'件）';
+    }else{
+      articles=SAMPLE;
+      st.textContent='ニュースを取得できませんでした。サンプルを表示しています。';
+    }
+    renderNews();
+  });
+}
+document.getElementById('reload').onclick=loadNews;
+renderChips();loadNews();
+</script>
+</body>
+</html>
